@@ -19,6 +19,9 @@ currency       = "CNY"               # 报价币种
 # 航司白名单(IATA 两字码)。该过滤对往返两段都生效 —— 列出全服务航司即可把廉航排除。
 # 留空 [] 则不按航司过滤。
 fullservice      = ["NH", "JL", "MU", "FM", "CA", "CZ", "HO", "CX", "CI", "BR", "OZ", "KE", "SC", "ZH", "3U", "MF"]
+# 航司黑名单(IATA 两字码):即便在白名单里也排除(任一航段命中即排除)。留空 [] 不拉黑。
+# 飞猪侧始终生效;Google 侧靠从白名单剔除实现(白名单为空时对 Google 不生效)。示例:拉黑东航集团。
+exclude_airlines = []                # 如 ["MU", "FM"] = 东航 + 上航
 nonstop_only     = true              # 仅直飞
 morning_dep_from = 8                 # 去程起飞时间窗下界(当地时,小时,含)
 morning_dep_to   = 11                # 去程起飞时间窗上界(含)。设 0 / 23 即不限时段
@@ -40,6 +43,21 @@ enable = true                        # macOS 桌面通知(osascript)
 [network]
 # 抓 Google 用的代理。留空则回退环境变量 HTTPS_PROXY,再没有就直连。
 proxy = ""
+
+# 飞猪 Fliggy 真实可订价(Tier 2 比价用)—— 经官方 flyai-cli(飞猪 MCP)合规取数,不爬不破签名。
+# 装它: npm i -g @fly-ai/flyai-cli  然后 `uv run python compare.py` 出比价报告。详见 README。
+[tier2.flyai]
+enable      = true        # 启用飞猪:compare.py 比价 + monitor_tier1.py 同轮盯价;false 则只剩 Google 侧
+cli_bin     = "flyai"     # flyai-cli 可执行路径;launchd PATH 很窄, 后台盯价建议填绝对路径(`which flyai`)
+origin      = "上海"       # 飞猪搜索用的出发城市/机场名(城市级更全;再按 route.origin 后置过滤到具体机场)
+destination = "东京"       # 飞猪搜索用的到达城市/机场名(再按 route.dests 后置过滤)
+sort_type   = 3           # 1 价高→低  2 推荐  3 价低→高(默认)  4 时长升  5 时长降  6 早班  7 晚班  8 直飞优先
+seat_class  = ""          # 舱位名,如 "经济舱";留空不限
+api_key     = ""          # 可选:飞猪AI开放平台 Key(https://flyai.open.fliggy.com/);留空=体验模式,结果可能受限
+timeout_sec = 120         # 单次 flyai-cli 调用超时
+# 口径对齐(让飞猪价与 Tier 1 的 Google 价可比):
+restrict_airports = true  # true=只统计 route.origin / route.dests 指定的机场(与 Tier 1 同口径)
+match_filters     = true  # true=套用 [filters] 的航司白名单 + 直飞 + 去程时间窗(排廉航/红眼,使两边可比)
 
 # Tier 2 一键打开的 OTA 搜索页模板(只"打开页面给人眼核对",不抓价)。
 # {dep} / {ret} 会被替换成去 / 回程日期。下面是示例航线,改成你自己的即可。

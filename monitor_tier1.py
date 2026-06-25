@@ -31,13 +31,14 @@ import datetime as dt
 import json
 import logging
 import os
-import sqlite3
-import subprocess
 import sys
 import time
 from pathlib import Path
 
+import fliggy
 import fmconfig
+import fmdb
+import fmnotify
 
 # ----------------------------------------------------------------------------
 # 0. 配置 —— 改 config.toml, 不改这里。环境变量(FM_*)可临时覆盖通知/代理。
@@ -67,6 +68,10 @@ CURRENCY = _route.get("currency", "CNY")
 
 # 航司白名单: airlines 过滤对往返两段都生效。留空 [] 则不按航司过滤(此时不排除廉航)。
 FULLSERVICE = _filters.get("fullservice", [])
+# 航司黑名单(IATA 两字码): 即便是全服务航司也不想要的。Google 侧没有"排除"参数,
+# 故从白名单里剔除来实现(白名单为空时此黑名单对 Google 不生效; 飞猪侧 fliggy.py 始终生效)。
+EXCLUDE = set(_filters.get("exclude_airlines", []))
+FULLSERVICE_EFF = [a for a in FULLSERVICE if a not in EXCLUDE]  # 实际传给 Google 的白名单
 NONSTOP_ONLY = _filters.get("nonstop_only", True)
 # 去程起飞时间窗(当地时间, 小时, 含端点)。默认 0–23 即不限。
 MORNING_DEP_FROM = _filters.get("morning_dep_from", 0)
@@ -104,109 +109,22 @@ log = logging.getLogger("flightmon")
 
 # ----------------------------------------------------------------------------
 # 2. 可插拔通知: 飞书(lark-cli bot 私聊) + macOS 桌面通知 + 日志
+#    具体推送实现抽到 fmnotify(与 Tier 2 比价报告 compare.py 共用)。
 # ----------------------------------------------------------------------------
-def _send_lark(title: str, body: str) -> None:
-    if not LARK_ENABLE:
-        return
-    if not LARK_USER_ID:
-        log.warning("飞书已启用但 notify.lark.user_id 为空(也未设 FM_LARK_USER_ID), 跳过飞书推送")
-        return
-    try:
-        r = subprocess.run(
-            [
-                LARK_CLI_BIN,
-                "im",
-                "+messages-send",
-                "--as",
-                LARK_AS,
-                "--user-id",
-                LARK_USER_ID,
-                "--text",
-                f"{title}\n{body}",
-                "--format",
-                "json",
-            ],
-            check=False,  # 自行判 returncode, 不抛异常
-            timeout=30,
-            capture_output=True,
-            text=True,
-        )
-        if r.returncode != 0 or '"ok": true' not in (r.stdout or ""):
-            log.error(
-                "lark-cli notify failed (rc=%s): %s",
-                r.returncode,
-                (r.stderr or r.stdout or "").strip()[:300],
-            )
-    except Exception as e:  # noqa: BLE001
-        log.error("lark-cli notify failed: %s", e)
-
-
-def _send_macos(title: str, body: str) -> None:
-    if not MACOS_NOTIFY:
-        return
-    try:
-        line = body.replace("\n", "  ")  # 通知一行显示
-        script = (
-            f"display notification {json.dumps(line)} "
-            f'with title {json.dumps(title)} sound name "Glass"'
-        )
-        subprocess.run(["osascript", "-e", script], check=False, timeout=10, capture_output=True)
-    except Exception as e:  # noqa: BLE001
-        log.error("macos notify failed: %s", e)
-
-
-def notify(title: str, body: str) -> None:
-    """发告警: 始终落日志, 并尽力推送飞书 + macOS。任一渠道失败都不致命。"""
-    log.warning("ALERT | %s | %s", title, body.replace("\n", " / "))
-    _send_lark(title, body)
-    _send_macos(title, body)
+_NOTIFIER = fmnotify.Notifier(
+    lark_enable=LARK_ENABLE,
+    lark_user_id=LARK_USER_ID,
+    lark_as=LARK_AS,
+    lark_cli_bin=LARK_CLI_BIN,
+    macos_enable=MACOS_NOTIFY,
+)
+notify = _NOTIFIER.notify  # notify(title, body): 落日志 + 尽力推飞书/macOS
 
 
 # ----------------------------------------------------------------------------
 # 3. sqlite: 一行 = 一次抓取的某 (路线, 去程日, 回程日, 口径) 的最低价
+#    表结构 / 查询抽到 fmdb(与 Tier 2 共用同一 prices.db, source 列区分数据源)。
 # ----------------------------------------------------------------------------
-def db_init() -> sqlite3.Connection:
-    con = sqlite3.connect(DB_PATH)
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS prices (
-            id        INTEGER PRIMARY KEY,
-            ts        TEXT NOT NULL,      -- ISO 抓取时间
-            origin    TEXT NOT NULL,
-            dest      TEXT NOT NULL,      -- 目的地聚合标签(如 HND-NRT)
-            dep_date  TEXT NOT NULL,
-            ret_date  TEXT,
-            scope     TEXT NOT NULL,      -- 'RT'(往返)
-            price     INTEGER,            -- 报价币种下的整数价, NULL = 无结果/售罄
-            dep_time  TEXT,               -- 去程首段当地起飞 HH:MM
-            info      TEXT                -- 机型 / 航司
-        )""")
-    con.execute("""CREATE INDEX IF NOT EXISTS idx_lookup
-                   ON prices(origin,dest,dep_date,ret_date,scope,ts)""")
-    con.commit()
-    return con
-
-
-def _last_price(con, key) -> int | None:
-    row = con.execute(
-        """SELECT price FROM prices
-           WHERE origin=? AND dest=? AND dep_date=? AND IFNULL(ret_date,'')=IFNULL(?,'')
-                 AND scope=? AND price IS NOT NULL
-           ORDER BY ts DESC LIMIT 1""",
-        key,
-    ).fetchone()
-    return row[0] if row else None
-
-
-def _all_time_low(con, key) -> int | None:
-    row = con.execute(
-        """SELECT MIN(price) FROM prices
-           WHERE origin=? AND dest=? AND dep_date=? AND IFNULL(ret_date,'')=IFNULL(?,'')
-                 AND scope=? AND price IS NOT NULL""",
-        key,
-    ).fetchone()
-    return row[0] if row and row[0] is not None else None
-
-
 # ----------------------------------------------------------------------------
 # 4. fast-flights 搜索封装 (自带容错解析)
 #    fast-flights 3.0.2 的 parse_js 对 Google 偶发的"无价格"条目会 IndexError 整批崩
@@ -304,7 +222,7 @@ def best_rt(dep_date, ret_date):
     for i, dest in enumerate(RT_DESTS):
         if i:
             time.sleep(REQUEST_GAP_SEC)
-        for it in _fetch(dest, dep_date, ret_date, FULLSERVICE or None, nonstop=NONSTOP_ONLY):
+        for it in _fetch(dest, dep_date, ret_date, FULLSERVICE_EFF or None, nonstop=NONSTOP_ONLY):
             hr = it["dep_hr"]
             if hr is None or not (MORNING_DEP_FROM <= hr <= MORNING_DEP_TO):
                 continue
@@ -317,31 +235,30 @@ def best_rt(dep_date, ret_date):
 # ----------------------------------------------------------------------------
 # 5. 落库 + 告警判定
 # ----------------------------------------------------------------------------
-def record(con, origin, dest, dep_date, ret_date, scope, result, alert=True):
+def record(con, origin, dest, dep_date, ret_date, scope, result, *,
+           source=fmdb.GFLIGHTS, book_url=None, alert=True):
     price, dep_time, info = result if result else (None, None, None)
     key = (origin, dest, dep_date, ret_date, scope)
-    prev = _last_price(con, key)
-    low = _all_time_low(con, key)
+    prev = fmdb.last_price(con, key, source)
+    low = fmdb.all_time_low(con, key, source)
 
-    con.execute(
-        """INSERT INTO prices(ts,origin,dest,dep_date,ret_date,scope,price,dep_time,info)
-           VALUES(?,?,?,?,?,?,?,?,?)""",
-        (
-            dt.datetime.now().astimezone().isoformat(timespec="seconds"),  # 本地时区感知 ISO
-            origin,
-            dest,
-            dep_date,
-            ret_date,
-            scope,
-            price,
-            dep_time,
-            info,
-        ),
+    fmdb.insert(
+        con,
+        ts=dt.datetime.now().astimezone().isoformat(timespec="seconds"),  # 本地时区感知 ISO
+        origin=origin,
+        dest=dest,
+        dep_date=dep_date,
+        ret_date=ret_date,
+        scope=scope,
+        price=price,
+        dep_time=dep_time,
+        info=info,
+        source=source,
     )
-    con.commit()
 
+    src_label = "飞猪" if source == fmdb.FLIGGY else "Google"
     tag = (
-        f"{origin}->{dest} 去{dep_date}"
+        f"{src_label} {origin}->{dest} 去{dep_date}"
         + (f" 回{ret_date}" if ret_date else "")
         + f" [{scope}]"
     )
@@ -356,21 +273,21 @@ def record(con, origin, dest, dep_date, ret_date, scope, result, alert=True):
     if not alert:
         return
 
+    # 下单指引: 飞猪是真实可订价 -> 直接给下单短链; Google 仅参考 -> 提示去核对/比价
+    if source == fmdb.FLIGGY:
+        guide = f"\n飞猪可直接下单: {book_url}" if book_url else ""
+    else:
+        guide = "\n去各 OTA 核对真实可订价再下单 (tier2_open.py / compare.py 出比价报告)"
+
     if TARGET_CNY and price <= TARGET_CNY:
         prefer = f"\n回程认准 {RETURN_PREFER}" if RETURN_PREFER else ""
-        notify(
-            f"[机票] 命中目标价 {tag}",
-            f"{detail}\n<= 目标 ¥{TARGET_CNY}{prefer}\n去各 OTA 核对真实可订价再下单 (tier2_open.py)",
-        )
+        notify(f"[机票] 命中目标价 {tag}", f"{detail}\n<= 目标 ¥{TARGET_CNY}{prefer}{guide}")
     elif prev is not None and price <= prev * (1 - DROP_PCT):
-        notify(
-            f"[机票] 降价 {tag}",
-            f"{prev} -> {detail}  (跌 {(1 - price / prev) * 100:.0f}%)",
-        )
+        notify(f"[机票] 降价 {tag}", f"{prev} -> {detail}  (跌 {(1 - price / prev) * 100:.0f}%){guide}")
     elif prev is None:
-        notify(f"[机票] 首次出现可订 {tag}", detail)
+        notify(f"[机票] 首次出现可订 {tag}", f"{detail}{guide}")
     elif low is not None and price < low:
-        notify(f"[机票] 历史新低 {tag}", f"{detail}  (前低 ¥{low})")
+        notify(f"[机票] 历史新低 {tag}", f"{detail}  (前低 ¥{low}){guide}")
 
 
 # ----------------------------------------------------------------------------
@@ -381,16 +298,32 @@ def _return_date() -> str | None:
 
 
 def run_once():
-    con = db_init()
+    con = fmdb.connect(DB_PATH)
     ret_date = _return_date()
+    fliggy_on = fliggy.available()  # 飞猪已启用 + flyai-cli 可用 -> 同一轮也盯飞猪真实可订价
     for i, dep_date in enumerate(OUTBOUND_DATES):
         if i:
             time.sleep(REQUEST_GAP_SEC)
-        # 航司白名单 + 直飞 + 去程时间窗 的最低往返价(跨所有目的地机场)
+        # 1) Google Flights: 航司白名单 + 直飞 + 去程时间窗 的最低往返价(跨所有目的地机场)
         try:
             record(con, ORIGIN, DEST_LABEL, dep_date, ret_date, "RT", best_rt(dep_date, ret_date))
         except Exception as e:  # noqa: BLE001
-            log.error("RT %s 失败: %s", dep_date, e)
+            log.error("Google RT %s 失败: %s", dep_date, e)
+        # 2) 飞猪 Fliggy: 同口径的最低往返真实可订价(经官方 flyai-cli)
+        if fliggy_on:
+            time.sleep(REQUEST_GAP_SEC)
+            try:
+                fres = fliggy.best_rt(dep_date, ret_date)
+                if fres.error:
+                    log.warning("飞猪 RT %s 取数失败: %s", dep_date, fres.error)
+                b = fres.best
+                record(
+                    con, ORIGIN, DEST_LABEL, dep_date, ret_date, "RT",
+                    (b.price, b.dep_hm, b.info) if b else None,
+                    source=fmdb.FLIGGY, book_url=(b.jump_url if b else None),
+                )
+            except Exception as e:  # noqa: BLE001
+                log.error("飞猪 RT %s 失败: %s", dep_date, e)
     con.close()
 
 
@@ -399,8 +332,9 @@ if __name__ == "__main__":
     ap.add_argument("--once", action="store_true", help="跑一轮(默认即一轮)")
     ap.parse_args()
     log.info(
-        "==== flightmon run start (return=%s, lark=%s, macos=%s) ====",
+        "==== flightmon run start (return=%s, fliggy=%s, lark=%s, macos=%s) ====",
         RETURN_DATE or "单程",
+        fliggy.available(),
         LARK_ENABLE,
         MACOS_NOTIFY,
     )

@@ -59,12 +59,15 @@ if __name__ == "__main__":
     main(sys.argv[1:])
 
 # ---------------------------------------------------------------------------
-# 想真正抓价(脆弱, 会坏, 验证码需手动过, 别无人值守跑) 的思路:
+# 飞猪真实可订价 —— 已落地为合规方案: 见 fliggy.py(经官方 flyai-cli / 飞猪 Fliggy MCP),
+# 并由 compare.py 与 Tier 1 的 Google 价同口径比价出报告。优先用它, 别自己硬爬。
+#
+# 自己硬爬各家页面(脆弱, 会坏, 验证码需手动过, 别无人值守跑) 的思路, 仅供参考:
 #   pip install nodriver        # 直连 CDP, 比 Playwright/Selenium 更不易被识别
 #   用"已登录的持久 Chrome profile + headed", 不解 DOM, 而是监听页面自己发的搜索 XHR:
 #     携程 : 含 'batchSearch' / 'flightlist' 的 XHR JSON 里有完整 fare list
 #     Trip : 含 'shopping' / 'batchSearch' 的 XHR JSON
-#     飞猪 : 阿里 mtop 网关 'mtop.*' 请求(x-sign 签名), 最难; 建议改试官方 flyai MCP
+#     飞猪 : 阿里 mtop 网关 'mtop.*' 请求(x-sign 签名), 最难 —— 所以才用官方 flyai-cli(见 fliggy.py)
 #   检测到验证码(滑块/点选)就发通知、人工过, 不要自动破(法律红线)。
 #   一天几次、一条航线、住宅 IP、headed、已登录 —— 这套"像人"的信号能让验证码极少触发。
 # ---------------------------------------------------------------------------

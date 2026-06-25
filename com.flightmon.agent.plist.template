@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd 配置模板。__FLIGHTMON_DIR__ 会被 install_launchd.sh 替换成本仓库的绝对路径。
+  不要直接加载本模板;运行:  ./install_launchd.sh
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.flightmon.agent</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__FLIGHTMON_DIR__/run_tier1.sh</string>
+    </array>
+
+    <!-- 每天两次: 08:40 与 20:40。launchd 在 Mac 睡眠错过后会唤醒补跑(cron 不会) -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>40</integer></dict>
+        <dict><key>Hour</key><integer>20</integer><key>Minute</key><integer>40</integer></dict>
+    </array>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <!-- 飞书走 lark-cli bot 私聊,无需 webhook。如需关闭飞书改成 0 -->
+        <key>FM_LARK_ENABLE</key>
+        <string>1</string>
+        <key>FM_MACOS_NOTIFY</key>
+        <string>1</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>__FLIGHTMON_DIR__/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>__FLIGHTMON_DIR__/launchd.err.log</string>
+
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>

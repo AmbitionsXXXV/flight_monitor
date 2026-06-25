@@ -1,0 +1,21 @@
+# Python
+__pycache__
+*.py[cod]
+.venv
+.ruff_cache
+
+# uv / build
+*.egg-info/
+
+# 本地配置(含敏感值:飞书 open_id 等)—— 不提交
+config.toml
+config.local.toml
+
+# 运行时数据
+prices.db
+
+# 渲染后的 launchd plist(含本机绝对路径)—— 由 install_launchd.sh 从 .template 生成
+com.flightmon.agent.plist
+
+# 日志
+*.log

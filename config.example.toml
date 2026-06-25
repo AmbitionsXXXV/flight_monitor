@@ -1,0 +1,50 @@
+# flightmon 配置示例
+#
+#   cp config.example.toml config.toml   # 复制后改成你自己的
+#
+# config.toml 已被 .gitignore 忽略,不会进仓库 —— 把敏感值(飞书 open_id)放那里。
+# 程序优先读 config.toml,没有则回退本文件,所以裸克隆也能直接跑个演示。
+# 下面的航线/日期都是占位示例,改成你要盯的行程即可。
+
+[route]
+origin         = "PVG"               # 出发地机场 IATA 码(示例:上海浦东)
+dests          = ["HND", "NRT"]      # 目的地候选机场,取最低价(示例:东京两场)
+# dest_label   = "TYO"               # 可选:落库时多机场聚合成的标签;省略则用机场码拼接(HND-NRT)
+outbound_dates = ["2026-01-01", "2026-01-02"]  # 去程候选日期 YYYY-MM-DD(占位,改成你的)
+return_date    = "2026-01-08"        # 回程日期;留空 "" 则只盯单程去程
+return_prefer  = ""                  # 回程偏好备注(仅出现在告警文案,不参与过滤),如 "晚班 18:35"
+currency       = "CNY"               # 报价币种
+
+[filters]
+# 航司白名单(IATA 两字码)。该过滤对往返两段都生效 —— 列出全服务航司即可把廉航排除。
+# 留空 [] 则不按航司过滤。
+fullservice      = ["NH", "JL", "MU", "FM", "CA", "CZ", "HO", "CX", "CI", "BR", "OZ", "KE", "SC", "ZH", "3U", "MF"]
+nonstop_only     = true              # 仅直飞
+morning_dep_from = 8                 # 去程起飞时间窗下界(当地时,小时,含)
+morning_dep_to   = 11                # 去程起飞时间窗上界(含)。设 0 / 23 即不限时段
+
+[alerts]
+target_price    = 3000               # 命中即强提醒的目标价(按你的心理价改);设 0 关闭目标价提醒
+drop_pct        = 0.05               # 相对上次价跌 >= 此比例触发"降价"提醒(0.05 = 5%)
+request_gap_sec = 3                  # 两次 Google 请求之间的间隔秒数,别太密
+
+[notify.lark]
+enable  = false                      # 用 lark-cli 让 bot 私聊你。配好下面的 user_id 后改 true
+user_id = ""                         # 飞书收件人 open_id —— 敏感!填在 config.toml 里,勿提交。也可用环境变量 FM_LARK_USER_ID 覆盖
+as      = "bot"                      # bot | user
+cli_bin = "lark-cli"                 # lark-cli 可执行路径;装在非 PATH 位置时填绝对路径
+
+[notify.macos]
+enable = true                        # macOS 桌面通知(osascript)
+
+[network]
+# 抓 Google 用的代理。留空则回退环境变量 HTTPS_PROXY,再没有就直连。
+proxy = ""
+
+# Tier 2 一键打开的 OTA 搜索页模板(只"打开页面给人眼核对",不抓价)。
+# {dep} / {ret} 会被替换成去 / 回程日期。下面是示例航线,改成你自己的即可。
+[tier2.urls]
+"携程 Ctrip"      = "https://flights.ctrip.com/online/list/round-PVG-TYO?depdate={dep}_{ret}&cabin=y_s&adult=1&child=0&infant=0"
+"飞猪 Fliggy"     = "https://sjipiao.fliggy.com/international/list.htm?depCity=SHA&arrCity=TYO&depDate={dep}&backDate={ret}&tripType=2"
+"Trip.com"        = "https://us.trip.com/flights/showfarefirst?dcity=sha&acity=tyo&ddate={dep}&rdate={ret}&triptype=rt&class=y&quantity=1"
+"Google Flights"  = "https://www.google.com/travel/flights?q=Flights%20{dep}%20return%20{ret}"

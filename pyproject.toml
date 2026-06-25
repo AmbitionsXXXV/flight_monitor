@@ -1,0 +1,17 @@
+[project]
+name = "flightmon"
+version = "0.1.0"
+description = "往返机票盯价 (Tier1 Google Flights 自动盯价 + Tier2 OTA 人眼核对)"
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = [
+    "fast-flights>=3,<4",
+    "typing-extensions",
+    # selectolax / primp 由 fast-flights 间接带入
+]
+
+[tool.uv]
+package = false
+# Use uv's own arm64 standalone CPython (not Homebrew/system) so the venv
+# stays Apple-Silicon-clean and reproducible. Pin lives in .python-version.
+python-preference = "managed"

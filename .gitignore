@@ -7,6 +7,9 @@ __pycache__
 # uv / build
 *.egg-info/
 
+# IDE / 工具状态(不进仓库)
+.cursor/
+
 # 本地配置(含敏感值:飞书 open_id 等)—— 不提交
 config.toml
 config.local.toml

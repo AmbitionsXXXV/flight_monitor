@@ -6,9 +6,11 @@
 # - caffeinate -i: 防止跑一半 Mac 又睡回去
 # - uv run --no-sync: 用已建好的 .venv 直接跑, 运行时不联网做依赖解析(快且离线友好)
 export PATH="$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
-# 自定位到脚本所在仓库目录(支持仓库克隆到任意位置, 不写死 ~/flightmon)
+# 自定位:HERE = scripts 目录, ROOT = 仓库根(scripts 的上一级)。cd 到根目录跑 monitor。
+# (支持仓库克隆到任意位置, 不写死 ~/flightmon)
 HERE="${0:A:h}"
-cd "$HERE" || exit 1
+ROOT="${HERE:h}"
+cd "$ROOT" || exit 1
 
 # 等网络就绪(默认路由 + 能连通 443);最多 ~60s,超时也继续(脚本自身有逐条容错)
 for i in $(seq 1 30); do

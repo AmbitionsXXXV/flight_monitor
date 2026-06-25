@@ -44,7 +44,9 @@ import fmconfig
 # ----------------------------------------------------------------------------
 HERE = Path(__file__).resolve().parent
 DB_PATH = HERE / "prices.db"
-LOG_PATH = HERE / "monitor.log"
+LOG_DIR = HERE / "logs"
+LOG_DIR.mkdir(parents=True, exist_ok=True)  # 确保 logs/ 存在(手动跑也会建)
+LOG_PATH = LOG_DIR / "monitor.log"
 
 _CFG = fmconfig.load()
 _route = _CFG.get("route", {})

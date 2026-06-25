@@ -3,7 +3,7 @@
   "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   launchd 配置模板。__FLIGHTMON_DIR__ 会被 install_launchd.sh 替换成本仓库的绝对路径。
-  不要直接加载本模板;运行:  ./install_launchd.sh
+  不要直接加载本模板;运行:  ./scripts/install_launchd.sh
 -->
 <plist version="1.0">
 <dict>
@@ -12,7 +12,7 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>__FLIGHTMON_DIR__/run_tier1.sh</string>
+        <string>__FLIGHTMON_DIR__/scripts/run_tier1.sh</string>
     </array>
 
     <!-- 每天两次: 08:40 与 20:40。launchd 在 Mac 睡眠错过后会唤醒补跑(cron 不会) -->
@@ -32,9 +32,9 @@
     </dict>
 
     <key>StandardOutPath</key>
-    <string>__FLIGHTMON_DIR__/launchd.out.log</string>
+    <string>__FLIGHTMON_DIR__/logs/launchd.out.log</string>
     <key>StandardErrorPath</key>
-    <string>__FLIGHTMON_DIR__/launchd.err.log</string>
+    <string>__FLIGHTMON_DIR__/logs/launchd.err.log</string>
 
     <key>RunAtLoad</key>
     <false/>

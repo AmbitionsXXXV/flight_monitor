@@ -8,8 +8,8 @@
 # fast-flights). `uv sync` / reinstall re-extracts those, so re-run this after
 # any dependency change. Idempotent: a no-op once everything is arm64-only.
 set -u
-HERE="${0:A:h}"
-VENV="$HERE/.venv"
+ROOT="${0:A:h:h}"   # 仓库根目录(scripts 的上一级)
+VENV="$ROOT/.venv"
 LIPO=/usr/bin/lipo
 
 [ -x "$LIPO" ] || { echo "arm64ify: lipo not found (install Command Line Tools); skipping" >&2; exit 0; }

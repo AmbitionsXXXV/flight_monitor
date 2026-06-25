@@ -18,7 +18,7 @@
 cd flightmon
 uv python install 3.14         # 装 uv 托管的独立 CPython(首次/换机)
 uv sync                        # 按 uv.lock 建 .venv 并装依赖
-./arm64ify_venv.sh             # 削掉个别 wheel 带的 x86_64 切片(见下文)
+./scripts/arm64ify_venv.sh             # 削掉个别 wheel 带的 x86_64 切片(见下文)
 
 cp config.example.toml config.toml   # 复制配置,改成你的航线/日期/通知
 uv run python monitor_tier1.py        # 手动跑一轮
@@ -110,17 +110,20 @@ flightmon/
 ├─ tier2_open.py                  # Tier 2 一键打开 OTA 搜索页(人眼核对)
 ├─ fmconfig.py                    # 共享配置加载(读 config.toml,回退 config.example.toml)
 ├─ config.example.toml            # 配置模板 —— cp 成 config.toml 后改
-├─ run_tier1.sh                   # launchd 入口:等网络 → 削 Intel 切片 → 跑一轮
-├─ arm64ify_venv.sh               # 幂等:把 .venv 里的 x86_64 切片削成 arm64(见下文)
-├─ install_launchd.sh             # 渲染 plist 模板并加载 launchd
+├─ scripts/                       # 运维 shell 脚本
+│  ├─ run_tier1.sh                # launchd 入口:等网络 → 削 Intel 切片 → 跑一轮
+│  ├─ arm64ify_venv.sh            # 幂等:把 .venv 里的 x86_64 切片削成 arm64(见下文)
+│  ├─ install_launchd.sh          # 渲染 plist 模板并加载 launchd
+│  └─ uninstall_launchd.sh        # 卸载 launchd 任务并删除 plist(取消定时注册)
 ├─ com.flightmon.agent.plist.template  # launchd 定时配置模板(每天 08:40 / 20:40)
 ├─ pyproject.toml                 # 依赖 + uv 配置(python-preference = managed)
 ├─ uv.lock                        # 锁定的依赖版本
 ├─ .python-version                # uv pin 的 Python 版本
 ├─ config.toml                    # 你的本地配置(.gitignore;含敏感值)
 ├─ prices.db                      # sqlite 历史价(.gitignore;运行时生成)
-├─ monitor.log                    # 程序自身日志(.gitignore)
-├─ launchd.out.log / .err.log     # launchd 捕获的 stdout / stderr(.gitignore)
+├─ logs/                          # 日志目录(内容 .gitignore,空目录保留)
+│  ├─ monitor.log                 # 程序自身日志(每轮 start/done、每条价、ALERT)
+│  └─ launchd.out.log / .err.log  # launchd 捕获的 stdout / stderr
 └─ .venv/                         # uv 管理的虚拟环境(arm64-only,.gitignore)
 ```
 
@@ -140,7 +143,7 @@ flightmon/
 cd flightmon
 uv python install 3.14     # 装 uv 托管的独立 CPython(首次/换机)
 uv sync                    # 按 uv.lock 建 .venv 并装依赖
-./arm64ify_venv.sh         # 削掉个别 wheel 带的 x86_64 切片(见下)
+./scripts/arm64ify_venv.sh         # 削掉个别 wheel 带的 x86_64 切片(见下)
 cp config.example.toml config.toml   # 配置
 ```
 
@@ -155,11 +158,11 @@ protobuf 的 `google/_upb/_message.abi3.so`(universal2,由 `fast-flights` 间接
 解决办法 = 用 `lipo` 把它削成纯 arm64,让整个 venv 没有任何 x86_64 代码:
 
 ```bash
-./arm64ify_venv.sh   # 幂等;已是 arm64 时是 no-op
+./scripts/arm64ify_venv.sh   # 幂等;已是 arm64 时是 no-op
 ```
 
-> ⚠️ **每次 `uv sync` / 重装依赖后,universal2 的 protobuf `.so` 会被还原**,需要再跑一次 `./arm64ify_venv.sh`。
-> 定时任务无需担心:`run_tier1.sh` 在跑监控前会自动调用它自愈,且日常用 `uv run --no-sync` 不会还原。
+> ⚠️ **每次 `uv sync` / 重装依赖后,universal2 的 protobuf `.so` 会被还原**,需要再跑一次 `./scripts/arm64ify_venv.sh`。
+> 定时任务无需担心:`scripts/run_tier1.sh` 在跑监控前会自动调用它自愈,且日常用 `uv run --no-sync` 不会还原。
 
 ---
 
@@ -178,7 +181,7 @@ plist 用模板 + 安装脚本,避免把本机绝对路径写死进仓库:
 
 **安装 / 加载**(换机或首次):
 ```bash
-./install_launchd.sh
+./scripts/install_launchd.sh
 # 脚本会把 com.flightmon.agent.plist.template 里的 __FLIGHTMON_DIR__ 替换成本仓库绝对路径,
 # 写进 ~/Library/LaunchAgents/com.flightmon.agent.plist 并 bootstrap 加载。
 ```
@@ -194,15 +197,16 @@ launchctl list | grep flightmon                       # 一行:PID  上次退出
 **手动触发一次**(验证整条链路):
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.flightmon.agent
-tail -f monitor.log
+tail -f logs/monitor.log
 ```
 
-**改了模板后重载**:再跑一次 `./install_launchd.sh` 即可(脚本会先 bootout 再 bootstrap)。
-改 `run_tier1.sh` / `arm64ify_venv.sh` **不用**重载(运行时才读)。
+**改了模板后重载**:再跑一次 `./scripts/install_launchd.sh` 即可(脚本会先 bootout 再 bootstrap)。
+改 `scripts/run_tier1.sh` / `scripts/arm64ify_venv.sh` **不用**重载(运行时才读)。
 
-**停用 / 卸载:**
+**停用 / 卸载**(取消定时注册:卸载任务 + 删除 plist,数据与日志保留):
 ```bash
-launchctl bootout gui/$(id -u)/com.flightmon.agent
+./scripts/uninstall_launchd.sh
+# 等价于手动: launchctl bootout gui/$(id -u)/com.flightmon.agent && rm ~/Library/LaunchAgents/com.flightmon.agent.plist
 ```
 
 ---
@@ -228,15 +232,15 @@ uv run python -c "import sqlite3;[print(r) for r in sqlite3.connect('prices.db')
 ```
 
 ### 日志
-- `monitor.log` — 程序自身日志(每轮 start/done、每条价、ALERT)。
-- `launchd.out.log` / `launchd.err.log` — launchd 捕获的 stdout/stderr;`err` 正常应为空。
+- `logs/monitor.log` — 程序自身日志(每轮 start/done、每条价、ALERT)。
+- `logs/launchd.out.log` / `logs/launchd.err.log` — launchd 捕获的 stdout/stderr;`err` 正常应为空。
 
 ---
 
 ## 通知渠道
 - **飞书**:用 `lark-cli` 让 bot 私聊你(无需自建 webhook)。收件人 `open_id` 填 `config.toml` 的 `notify.lark.user_id`(或环境变量 `FM_LARK_USER_ID`);为空则跳过飞书。`notify.lark.enable=false` 关闭。
 - **macOS 桌面通知**:`osascript display notification`(声音 Glass)。`notify.macos.enable=false` 关闭。
-- 两者都失败也不致命,告警始终先落 `monitor.log`。
+- 两者都失败也不致命,告警始终先落 `logs/monitor.log`。
 
 > `lark-cli` 是可选的外部依赖;不需要飞书就把 `notify.lark.enable` 设 `false`,只用 macOS 桌面通知 + 日志即可。
 
@@ -246,11 +250,11 @@ uv run python -c "import sqlite3;[print(r) for r in sqlite3.connect('prices.db')
 
 | 症状 | 处理 |
 |---|---|
-| **Tier 1 突然抓不到价 / 报错** | Google 改协议所致,多数 `uv lock --upgrade-package fast-flights && uv sync && ./arm64ify_venv.sh` 即修。 |
-| **一直"无结果/售罄"** | 多为网络/代理问题。`run_tier1.sh` 最多等 60s 网络;从中国大陆直连 Google 常需代理,设 `network.proxy` 或 `FM_PROXY`。 |
-| **launchd 不跑** | `launchctl print gui/$(id -u)/com.flightmon.agent` 看 `state`/上次退出码;看 `launchd.err.log`。注意 launchd 默认 PATH 很窄,`run_tier1.sh` 已显式补 `~/.local/bin`(uv)和 Homebrew;`lark-cli` 装在别处时在 `config.toml` 用 `notify.lark.cli_bin` 给绝对路径。 |
-| **又弹 Intel 组件警告** | 多半是刚跑过 `uv sync` 还原了 protobuf 的 universal2 `.so`。跑 `./arm64ify_venv.sh` 即清;定时任务会自愈。 |
-| **依赖升级 / 换机** | `uv python install 3.14 && uv sync && ./arm64ify_venv.sh`。 |
+| **Tier 1 突然抓不到价 / 报错** | Google 改协议所致,多数 `uv lock --upgrade-package fast-flights && uv sync && ./scripts/arm64ify_venv.sh` 即修。 |
+| **一直"无结果/售罄"** | 多为网络/代理问题。`scripts/run_tier1.sh` 最多等 60s 网络;从中国大陆直连 Google 常需代理,设 `network.proxy` 或 `FM_PROXY`。 |
+| **launchd 不跑** | `launchctl print gui/$(id -u)/com.flightmon.agent` 看 `state`/上次退出码;看 `logs/launchd.err.log`。注意 launchd 默认 PATH 很窄,`scripts/run_tier1.sh` 已显式补 `~/.local/bin`(uv)和 Homebrew;`lark-cli` 装在别处时在 `config.toml` 用 `notify.lark.cli_bin` 给绝对路径。 |
+| **又弹 Intel 组件警告** | 多半是刚跑过 `uv sync` 还原了 protobuf 的 universal2 `.so`。跑 `./scripts/arm64ify_venv.sh` 即清;定时任务会自愈。 |
+| **依赖升级 / 换机** | `uv python install 3.14 && uv sync && ./scripts/arm64ify_venv.sh`。 |
 
 ---
 
